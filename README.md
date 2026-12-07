@@ -8,3 +8,5 @@ npm run chain
 ```
 In terminal 2 run `npm start`. Open http://localhost:3000. The API compiles Solidity with the locked solc version and deploys a draft election on first startup. Use the same running node when restarting the API. Hardhat loses its state when stopped. To start an independent demo after stopping both processes, archive the existing SQLite file under a unique filename before restarting.
 See docs/DEMO_GUIDE.md for accounts and tests.
+
+Public and Anonymous Voting are available. For a fresh paired chain/database demo, stop both services and run `bash scripts/reset-demo.sh` before restarting them. See [the four-minute guide](docs/DEMO_GUIDE.md) and [Vietnamese presentation summary](docs/PRESENTATION_SUMMARY.md).
