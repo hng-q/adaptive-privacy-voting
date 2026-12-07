@@ -2,16 +2,18 @@ import fs from 'node:fs';
 import solc from 'solc';
 import {JsonRpcProvider,Contract,ContractFactory,Wallet,Signature,AbiCoder,keccak256,getBytes} from 'ethers';
 import {createHmac} from 'node:crypto';
-const source=fs.readFileSync('packages/contracts/PublicElection.sol','utf8');
-const compiled=JSON.parse(solc.compile(JSON.stringify({language:'Solidity',sources:{'Election.sol':{content:source}},settings:{evmVersion:'paris',outputSelection:{'*':{'*':['abi','evm.bytecode.object']}}}})));
+const sources=Object.fromEntries(fs.readdirSync('packages/contracts').filter(n=>n.endsWith('.sol')).map(n=>[n,{content:fs.readFileSync('packages/contracts/'+n,'utf8')}]));
+const compiled=JSON.parse(solc.compile(JSON.stringify({language:'Solidity',sources,settings:{viaIR:true,optimizer:{enabled:true,runs:200},evmVersion:'paris',outputSelection:{'*':{'*':['abi','evm.bytecode.object']}}}})));
 if(compiled.errors?.some(e=>e.severity==='error')) throw Error(compiled.errors.map(e=>e.formattedMessage).join('\n'));
-const artifact=compiled.contracts['Election.sol'].PublicElection;
+const artifact=compiled.contracts['PublicElection.sol'].PublicElection;
+const anon=compiled.contracts['AnonymousElection.sol'].AnonymousElection;
 export const provider=new JsonRpcProvider('http://127.0.0.1:8545',undefined,{cacheTimeout:-1});
 if((await provider.getNetwork()).chainId!==31337n) throw Error('Local chain 31337 required');
 export const admin=await provider.getSigner(0), relay=await provider.getSigner(1);
-export function election(address){return new Contract(address,artifact.abi,admin)}
-export async function deploy(title){
- const c=await new ContractFactory(artifact.abi,artifact.evm.bytecode.object,admin).deploy(title);
+export function election(address){return new Contract(address,[...artifact.abi,...anon.abi.filter(item=>['cast','verify','spent','modulus'].includes(item.name))],admin)}
+export async function deploy(title,n){
+ const build=n?anon:artifact;
+ const c=await new ContractFactory(build.abi,build.evm.bytecode.object,admin).deploy(title,...(n?[n]:[]));
  await c.waitForDeployment(); return c.target;
 }
 export function identity(secret,address,user){

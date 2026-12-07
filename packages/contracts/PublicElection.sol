@@ -31,7 +31,7 @@ contract PublicElection {
         stage = Stage(uint(stage)+1);
         emit Transition(stage);
     }
-    function vote(uint choice, uint8 v, bytes32 r, bytes32 s) external {
+    function vote(uint choice, uint8 v, bytes32 r, bytes32 s) external virtual {
         require(stage == Stage.Active && block.timestamp >= start && block.timestamp < end, "poll closed");
         require(choice < candidates.length, "invalid candidate");
         bytes32 ballot = keccak256(abi.encode(block.chainid,address(this),choice));
