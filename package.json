@@ -1,0 +1,31 @@
+{
+  "name": "adaptive-privacy-voting",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "chain": "hardhat node --hostname 127.0.0.1",
+    "start": "node apps/api/server.mjs",
+    "build": "vite build apps/web",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "ethers": "6.17.0",
+    "express": "5.3.0",
+    "hardhat": "2.26.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "solc": "0.8.28",
+    "vite": "6.4.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

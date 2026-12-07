@@ -1,0 +1,93 @@
+import express from 'express';
+import {DatabaseSync} from 'node:sqlite';
+import {randomBytes,scryptSync,timingSafeEqual} from 'node:crypto';
+import fs from 'node:fs';
+import {provider,relay,election,deploy,identity,sign} from './chain.mjs';
+
+fs.mkdirSync('.local',{recursive:true,mode:0o700});
+const db=new DatabaseSync('.local/demo.sqlite');
+db.exec('CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt TEXT, hash BLOB); CREATE TABLE IF NOT EXISTS elections(address TEXT PRIMARY KEY, config TEXT); CREATE TABLE IF NOT EXISTS settings(secret TEXT)');
+if(!db.prepare('SELECT secret FROM settings').get()) db.prepare('INSERT INTO settings VALUES (?)').run(randomBytes(32).toString('hex'));
+const secret=db.prepare('SELECT secret FROM settings').get().secret;
+const students=Array.from({length:10},(_,i)=>'student'+String(i+1).padStart(2,'0'));
+for(const name of ['admin',...students]){
+ if(db.prepare('SELECT name FROM users WHERE name=?').get(name)) continue;
+ const salt=randomBytes(16).toString('hex');
+ db.prepare('INSERT INTO users VALUES (?,?,?)').run(name,salt,scryptSync(process.env.DEMO_PASSWORD || 'CampusDemo1!',salt,32));
+}
+function check(ok,message,status=400){if(!ok) throw Object.assign(Error(message),{status})}
+function validate(x){
+ check(x.mode==='public','Only Public Voting is available');
+ check(typeof x.title==='string' && x.title.trim() && x.title.length<=160,'Election title required');
+ check(Array.isArray(x.names)&&x.names.length>=2&&x.names.length<=30&&x.names.every(n=>typeof n==='string'&&n.trim()&&n.length<=200)&&new Set(x.names).size===x.names.length,'Enter 2 to 30 distinct candidates');
+ check(Array.isArray(x.roster)&&x.roster.length&&x.roster.every(n=>students.includes(n))&&new Set(x.roster).size===x.roster.length,'Invalid student roster');
+ check(Number.isSafeInteger(x.from)&&Number.isSafeInteger(x.until)&&x.from>=0&&x.until>x.from,'Invalid voting period');
+ return {title:x.title,mode:'public',names:x.names,roster:x.roster,from:x.from,until:x.until};
+}
+async function create(input){
+ const config=validate(input),address=await deploy(config.title);
+ db.prepare('INSERT INTO elections VALUES (?,?)').run(address,JSON.stringify(config));return address;
+}
+const rows=()=>db.prepare('SELECT * FROM elections').all();
+if(!rows().length){
+ const now=Math.floor(Date.now()/1000);
+ await create({title:'Campus project award',mode:'public',names:['Campus garden','Student radio','Open library'],roster:students,from:now-60,until:now+7*86400});
+}
+for(const row of rows()) check(await provider.getCode(row.address)!=='0x','Chain restarted. Archive .local/demo.sqlite before reseeding.');
+const app=express(),sessions=new Map();
+app.use(express.json({limit:'16kb'}));
+app.use((req,res,next)=>{
+ if(req.method==='POST' && (!req.is('application/json') || (req.headers.origin && req.headers.origin!=='http://'+req.headers.host))) return res.sendStatus(403);
+ const token=/apvs=([a-f0-9]{64})/.exec(req.headers.cookie||'')?.[1];
+ const session=sessions.get(token);
+ req.user=session?.expires>Date.now()?session.name:null;
+ req.token=token; next();
+});
+app.post('/api/login',(req,res)=>{
+ const {name,password}=req.body,row=db.prepare('SELECT * FROM users WHERE name=?').get(String(name));
+ check(row && typeof password==='string' && timingSafeEqual(row.hash,scryptSync(password,row.salt,32)),'Invalid login',401);
+ const token=randomBytes(32).toString('hex');sessions.set(token,{name,expires:Date.now()+3600000});
+ res.cookie('apvs',token,{httpOnly:true,sameSite:'strict',maxAge:3600000}).json({name});
+});
+app.post('/api/logout',(req,res)=>{sessions.delete(req.token);res.clearCookie('apvs').json({ok:true})});
+app.get('/api/register',async(req,res)=>{
+ const elections=[];
+ for(const row of rows()){
+  const cfg=JSON.parse(row.config),c=election(row.address),stage=Number(await c.stage());
+  const ballots=await c.queryFilter(c.filters.Ballot()), transitions=await c.queryFilter(c.filters.Transition());
+  elections.push({address:row.address,title:cfg.title,names:cfg.names,from:cfg.from,until:cfg.until,stage,eligible:cfg.roster.includes(req.user),roster:req.user==='admin'?cfg.roster:undefined,
+   totals:await Promise.all(cfg.names.map(async(_,i)=>Number(await c.totals(i)))),
+   records:[...transitions,...ballots].sort((a,b)=>a.blockNumber-b.blockNumber).map(e=>({hash:e.transactionHash,block:e.blockNumber,event:e.eventName,value:Number(e.args[e.args.length-1])}))});
+ }
+ res.json({user:req.user,students:req.user==='admin'?students:undefined,elections});
+});
+let pending=Promise.resolve();
+app.post('/api/action',(req,res,next)=>{
+ const work=async()=>{
+ const {action,address,choice,config}=req.body;
+ if(action!=='vote') check(req.user==='admin','Administrator required',403);
+ if(action==='create') return {address:await create(config)};
+ const row=db.prepare('SELECT * FROM elections WHERE address=?').get(String(address));
+ check(row,'Unknown election',404);
+ const cfg=JSON.parse(row.config),c=election(address);
+ let tx;
+ if(action==='save'){
+  check(await c.stage()===0n,'Draft required');const updated=validate(config);check(updated.title===cfg.title,'Title fixed at deployment');
+  db.prepare('UPDATE elections SET config=? WHERE address=?').run(JSON.stringify(updated),address);return {ok:true};
+ }else if(action==='activate'){
+  tx=await c.activate(cfg.names,cfg.roster.map(n=>identity(secret,address,n).address),cfg.from,cfg.until);
+ }else if(action==='advance'){
+  check(Number(await c.stage())===req.body.expectedStage,'Stage changed');tx=await c.advance();
+ }else if(action==='vote'){
+  check(req.user && cfg.roster.includes(req.user),'Eligible student login required',403);
+  check(Number.isInteger(choice)&&choice>=0&&choice<cfg.names.length,'Invalid choice');
+  const sig=await sign(identity(secret,address,req.user),address,choice);
+  tx=await c.connect(relay).vote(choice,sig.v,sig.r,sig.s);
+ }else throw Error('Unknown action');
+ const receipt=await tx.wait();return {hash:receipt.hash,block:receipt.blockNumber};
+ };
+ const result=pending.then(work);pending=result.catch(()=>{});result.then(x=>res.json(x)).catch(next);
+});
+app.use(express.static('apps/web/dist'));
+app.use((err,req,res,next)=>res.status(err.status||400).json({error:err.reason||err.shortMessage||err.message}));
+app.listen(Number(process.env.PORT||3000),'127.0.0.1',()=>console.log('Public voting ready'));

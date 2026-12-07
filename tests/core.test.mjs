@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Wallet} from 'ethers';
+import {admin,relay,provider,election,deploy,sign} from '../apps/api/chain.mjs';
+
+test('contract independently enforces eligibility, time, choice and election scope',async t=>{
+ const voter=Wallet.createRandom(),stranger=Wallet.createRandom();
+ const c=election(await deploy('Contract checks')),other=election(await deploy('Replay target'));
+ const now=(await provider.getBlock('latest')).timestamp;
+ const setup=[['One','Two'],[voter.address],now+120,now+240];
+ const cast=async(contract,wallet,choice,domain=contract.target,signedChoice=choice)=>{
+  const s=await sign(wallet,domain,signedChoice);
+  await (await contract.connect(relay).vote(choice,s.v,s.r,s.s)).wait();
+ };
+ await t.test('only administrator activates',()=>assert.rejects(c.connect(relay).activate(...setup)));
+ await (await c.activate(...setup)).wait();await (await other.activate(...setup)).wait();
+ await t.test('frozen configuration',()=>assert.rejects(c.activate(...setup)));
+ await t.test('before start',()=>assert.rejects(cast(c,voter,0)));
+ await provider.send('evm_setNextBlockTimestamp',[now+125]);await provider.send('evm_mine',[]);
+ await t.test('unauthorized signer',()=>assert.rejects(cast(c,stranger,0)));
+ await t.test('modified choice',()=>assert.rejects(cast(c,voter,1,c.target,0)));
+ await t.test('cross-election replay',()=>assert.rejects(cast(other,voter,0,c.target)));
+ await t.test('invalid candidate',()=>assert.rejects(cast(c,voter,4)));
+ await t.test('valid relayed ballot',async()=>{await cast(c,voter,0);assert.equal(await c.totals(0),1n)});
+ await t.test('duplicate',()=>assert.rejects(cast(c,voter,1)));
+ await provider.send('evm_setNextBlockTimestamp',[now+241]);await provider.send('evm_mine',[]);
+ await t.test('after end',()=>assert.rejects(cast(other,voter,0)));
+});
+test('HTTP demo through confirmed results',async()=>{
+ const base='http://127.0.0.1:3000';
+ assert.match(await (await fetch(base)).text(),/Sổ bầu cử/);
+ const post=(path,body,cookie='')=>fetch(base+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',cookie},body:JSON.stringify(body)});
+ const login=async name=>{const r=await post('login',{name,password:process.env.DEMO_PASSWORD||'CampusDemo1!'});assert.equal(r.status,200);return r.headers.get('set-cookie').split(';')[0]};
+ const owner=await login('admin'),student=await login('student01'),excluded=await login('student02');
+ const now=(await provider.getBlock('latest')).timestamp;
+ const config={title:'Integration election',mode:'public',names:['A','B'],roster:['student01'],from:now-10,until:now+86400};
+ const action=(body,cookie=owner)=>post('action',body,cookie);
+ assert.equal((await action({action:'create',config},student)).status,403);
+ assert.equal((await action({action:'create',config:{...config,mode:'secret'}})).status,400);
+ const {address}=await (await action({action:'create',config})).json();
+ const submit=(verb,extras={},cookie=owner)=>action({address,action:verb,...extras},cookie);
+ assert.equal((await submit('save',{config:{...config,names:['Alpha','Beta']}})).status,200);
+ const activation=await submit('activate');assert.equal(activation.status,200,await activation.text());
+ assert.equal((await submit('save',{config})).status,400);
+ assert.equal((await submit('vote',{choice:1},excluded)).status,403);
+ const {hash}=await (await submit('vote',{choice:1},student)).json();
+ assert.equal((await provider.getTransactionReceipt(hash)).status,1);
+ assert.equal((await submit('vote',{choice:0},student)).status,400);
+ for(const expectedStage of [1,2,3])assert.equal((await submit('advance',{expectedStage})).status,200);
+ assert.equal((await submit('advance',{expectedStage:4})).status,400);
+ const listing=await (await fetch(base+'/api/register')).json();
+ const e=listing.elections.find(x=>x.address===address);
+ assert.equal(e.stage,4);assert.deepEqual(e.totals,[0,1]);assert.equal(e.roster,undefined);
+ assert.ok(e.records.some(r=>r.hash===hash));
+ console.log('Confirmed ballot',hash,'contract',address);
+});

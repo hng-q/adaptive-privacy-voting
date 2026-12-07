@@ -1,0 +1,38 @@
+import React,{useEffect,useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import './style.css';
+const stages=['Bản nháp','Đang mở','Đã đóng','Kiểm phiếu','Đã công bố'];
+async function api(path,body){
+ const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ const data=await r.json();if(!r.ok)throw Error(data.error||'Yêu cầu thất bại');return data;
+}
+function Editor({e,students,submit}){
+ const date=n=>new Date(n*1000).toISOString().slice(0,16);
+ return <form onSubmit={ev=>{ev.preventDefault();const f=new FormData(ev.target);
+ submit({action:e?'save':'create',address:e?.address,config:{title:f.get('title'),mode:f.get('mode'),names:f.get('names').split('\n').map(x=>x.trim()).filter(Boolean),roster:f.getAll('student'),from:Date.parse(f.get('from')+'Z')/1000,until:Date.parse(f.get('until')+'Z')/1000}})}}>
+ <label>Tên cuộc bầu cử<input name="title" required readOnly={!!e} defaultValue={e?.title}/></label>
+ <label>Chế độ<select name="mode"><option value="public">Công khai</option><option disabled>Ẩn danh — chưa khả dụng</option><option disabled>Bỏ phiếu kín — chưa khả dụng</option></select></label>
+ <label>Ứng viên · mỗi dòng một tên<textarea required name="names" defaultValue={e?.names.join('\n')}/></label>
+ <fieldset><legend>Cử tri đủ điều kiện</legend>{students.map(n=><label className="inline" key={n}><input type="checkbox" name="student" value={n} defaultChecked={e?e.roster.includes(n):true}/>{n}</label>)}</fieldset>
+ {['from','until'].map((k,i)=><label key={k}>{i?'Kết thúc':'Bắt đầu'} (UTC)<input required name={k} type="datetime-local" defaultValue={date(e?.[k]??(Date.now()/1000+i*86400))}/></label>)}
+ <button>Lưu bản nháp</button></form>
+}
+function App(){
+ const [data,set]=useState({elections:[]}),[msg,notice]=useState(''),[busy,lock]=useState(false),[selected,select]=useState(null);
+ async function refresh(){set(await api('register'))}
+ useEffect(()=>{refresh().catch(e=>notice(e.message))},[]);
+ async function run(path,body){lock(true);notice('');try{const x=await api(path,body);await refresh();notice(x.hash?'Đã xác nhận tại khối '+x.block+' · '+x.hash:'Đã cập nhật');if(x.address)select(x.address)}catch(e){notice(e.message)}finally{lock(false)}}
+ const submit=b=>run('action',b),e=data.elections.find(x=>x.address===selected);
+ return <><header><strong>APVS</strong><span>Hệ thống bầu cử học đường</span></header><main>
+ <nav><button onClick={()=>select(null)}>Sổ bầu cử</button>{data.user?<><span>{data.user}</span><button disabled={busy} onClick={()=>run('logout',{})}>Đăng xuất</button></>:<button onClick={()=>select('login')}>Đăng nhập</button>}</nav>
+ <p role="status">{busy?'Đang xử lý…':msg}</p><fieldset disabled={busy} className="surface">
+ {selected==='login'&&!data.user?<><h1>Đăng nhập</h1><form onSubmit={ev=>{ev.preventDefault();run('login',Object.fromEntries(new FormData(ev.target)))}}><label>Tài khoản<input name="name" required autoComplete="username"/></label><label>Mật khẩu<input name="password" required type="password" autoComplete="current-password"/></label><button>Đăng nhập</button></form></>:selected==='new'&&data.user==='admin'?<><h1>Tạo cuộc bầu cử</h1><Editor students={data.students} submit={submit}/></>:e?<><small>{stages[e.stage]} · Công khai</small><h1>{e.title}</h1><p>Lựa chọn và số phiếu hiển thị ngay trên blockchain. Dịch vụ xác thực có thể liên kết tài khoản với lá phiếu.</p>
+ <p>{new Date(e.from*1000).toLocaleString()} — {new Date(e.until*1000).toLocaleString()}</p>
+ <h2>{e.stage===4?'Kết quả chính thức':'Số phiếu hiện tại'}</h2>
+ <form onSubmit={ev=>{ev.preventDefault();submit({action:'vote',address:e.address,choice:Number(new FormData(ev.target).get('choice'))})}}>
+ {e.names.map((name,i)=><label className="row" key={i}>{e.eligible&&e.stage===1&&<input type="radio" name="choice" value={i} required/>}{name}<b>{e.totals[i]} phiếu</b></label>)}{e.eligible&&e.stage===1&&<button>Xác nhận bỏ phiếu</button>}</form>
+ {data.user==='admin'&&<section>{e.stage===0&&<details><summary>Sửa ứng viên, cử tri và thời gian</summary><Editor e={e} students={data.students} submit={submit}/></details>}{e.stage<4&&<button onClick={()=>submit({action:e.stage===0?'activate':'advance',address:e.address,expectedStage:e.stage})}>{['Mở bầu cử','Đóng bầu cử','Bắt đầu kiểm phiếu','Công bố kết quả'][e.stage]}</button>}</section>}
+ <h2>Nhật ký blockchain</h2><code>{e.address}</code>{e.records.length===0&&<p>Chưa có sự kiện bỏ phiếu hoặc chuyển trạng thái.</p>}{e.records.map(r=><article key={r.hash}><strong>{r.event==='Ballot'?e.names[r.value]:stages[r.value]}</strong> · Khối {r.block}<code>{r.hash}</code></article>)}<button onClick={()=>refresh().catch(err=>notice(err.message))}>Cập nhật nhật ký</button></>:<><h1>Sổ bầu cử</h1><p>Tra cứu cuộc bầu cử, kết quả và giao dịch xác nhận.</p>{data.user==='admin'&&<button onClick={()=>select('new')}>Tạo cuộc bầu cử</button>}{data.elections.map(x=><button className="entry" key={x.address} onClick={()=>select(x.address)}><small>{stages[x.stage]}{x.eligible?' · Bạn có quyền bỏ phiếu':''}</small><strong>{x.title}</strong><span>{x.names.length} ứng viên →</span></button>)}</>}
+ </fieldset></main></>
+}
+createRoot(document.getElementById('root')).render(<App/>);
