@@ -36,7 +36,7 @@ test('HTTP demo through confirmed results',async()=>{
  const config={title:'Integration election',mode:'public',names:['A','B'],roster:['student01'],from:now-10,until:now+86400};
  const action=(body,cookie=owner)=>post('action',body,cookie);
  assert.equal((await action({action:'create',config},student)).status,403);
- assert.equal((await action({action:'create',config:{...config,mode:'secret'}})).status,400);
+ assert.equal((await action({action:'create',config:{...config,mode:'unsupported'}})).status,400);
  const {address}=await (await action({action:'create',config})).json();
  const submit=(verb,extras={},cookie=owner)=>action({address,action:verb,...extras},cookie);
  assert.equal((await submit('save',{config:{...config,names:['Alpha','Beta']}})).status,200);

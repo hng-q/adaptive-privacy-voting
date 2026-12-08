@@ -26,7 +26,7 @@ contract PublicElection {
         stage = Stage.Active;
         emit Transition(stage);
     }
-    function advance() external owner {
+    function advance() external virtual owner {
         require(stage >= Stage.Active && stage < Stage.Finalized, "invalid transition");
         stage = Stage(uint(stage)+1);
         emit Transition(stage);

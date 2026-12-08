@@ -27,3 +27,13 @@ npm run test:browser -- --anonymous
 node tests/issuance.mjs
 ```
 Các lệnh kiểm thử tạo thêm cuộc bầu cử và thay đổi thời gian chuỗi cục bộ. Dùng phiên mới để thuyết trình.
+
+## Experimental secret ballot demo
+
+Create an election as admin and choose "Bỏ phiếu kín (thử nghiệm)". Save and open the election. Sign in as student01 through student10, select the election, obtain the anonymous credential and choose one candidate. Confirm the encrypted vote and inspect its mined transaction. Candidate totals remain hidden until publication.
+
+As admin, close the election, start tallying and publish the result. The API submits aggregate decryption proofs and the contract verifies them before allowing finalization. The key holder can decrypt individual ballots and obtain early results. This experimental integration has not been independently audited.
+
+A draft election requires the administrator to open it before students can vote. The UI explains draft and closed states. The running development session has opened the Public, Anonymous and Secret sample elections for student use.
+
+Run npm test for contract and HTTP regression tests. Run node tests/browser.mjs --secret for the encrypted browser workflow, and node tests/browser.mjs --anonymous for the anonymous workflow. These tests create and finalize their own elections on the running local chain. Use the same running chain and API throughout.

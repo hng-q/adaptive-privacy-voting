@@ -35,7 +35,7 @@ contract AnonymousElection is PublicElection {
         bytes memory digest=ShortSHA384.hash(abi.encodePacked(prefix,domain));
         return keccak256(h)==keccak256(ShortSHA384.hash(abi.encodePacked(bytes8(0),digest,salt)));
     }
-    function cast(bytes32 prefix,bytes32 serial,address key,bytes calldata sig,uint choice,uint8 v,bytes32 r,bytes32 s) external {
+    function cast(bytes32 prefix,bytes32 serial,address key,bytes calldata sig,uint choice,uint8 v,bytes32 r,bytes32 s) external virtual {
         require(stage==Stage.Active && block.timestamp>=start && block.timestamp<end && choice<candidates.length,"invalid poll or choice");
         require(!spent[serial] && key!=address(0),"credential spent or invalid");
         bytes32 ballot=keccak256(abi.encode(block.chainid,address(this),serial,choice));

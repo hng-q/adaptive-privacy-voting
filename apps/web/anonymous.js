@@ -1,3 +1,4 @@
+import {encryptBallot} from './secret.mjs';
 import {RSABSSA} from '@cloudflare/blindrsa-ts';
 import {Wallet,AbiCoder,Signature,getBytes,hexlify,keccak256} from 'ethers';
 const suite=RSABSSA.SHA384.PSS.Randomized();
@@ -27,4 +28,14 @@ export async function castAnonymous(e,choice){
  const {v,r,s}=Signature.from(await wallet.signMessage(getBytes(digest)));
  const res=await fetch('/api/anonymous',{credentials:'omit',referrerPolicy:'no-referrer',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:e.address,args:[state.prefix,state.serial,wallet.address,state.sig,choice,v,r,s]})});
  const data=await res.json();if(!res.ok)throw Error(data.error);return data;
+}
+
+export async function castSecret(e,choice){
+ const state=await requestCredential(e),wallet=new Wallet(state.privateKey);
+ const ballot=encryptBallot(e,state.serial,choice);
+ const {v,r,s}=Signature.from(await wallet.signMessage(getBytes(ballot.domain)));
+ const auth={prefix:state.prefix,serial:state.serial,key:wallet.address,signature:state.sig,v,r,s};
+ const response=await fetch('/api/secret',{credentials:'omit',referrerPolicy:'no-referrer',method:'POST',
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({address:e.address,auth,...ballot})});
+ const data=await response.json();if(!response.ok)throw Error(data.error);return data;
 }
